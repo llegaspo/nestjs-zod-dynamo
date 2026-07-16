@@ -11,30 +11,44 @@ import { DYNAMO_DB } from 'src/dynamodb/dynamo.tokens';
 import { DynamoTableService } from 'src/dynamodb/dynamo-table.service';
 import type { CreateOutputBuildingDto } from './dto/create-building.dto';
 import { BuildingDetails } from './entities/building-details.entity';
+import { tableName } from 'src/dynamodb/dynamo-table.service';
 
 type BuildingRecord = CreateOutputBuildingDto & {
   pk: string;
   sk: string;
 };
 
+const BUILDING_PK_PREFIX = 'BUILDING#';
+const BUILDING_PROFILE_SK = 'BUILDING#PROFILE';
+
 @Injectable()
 export class BuildingRepository {
-  private readonly tableName: string;
-
   constructor(
     @Inject(DYNAMO_DB)
     private readonly db: DynamoDBDocumentClient,
     private readonly tables: DynamoTableService,
-  ) {
-    this.tableName = 'BUILDING';
+  ) {}
+
+  private toPk(buildingId: string): string {
+    return buildingId.startsWith(BUILDING_PK_PREFIX)
+      ? buildingId
+      : `${BUILDING_PK_PREFIX}${buildingId}`;
+  }
+
+  private fromPk(pk: string): string {
+    return pk.startsWith(BUILDING_PK_PREFIX)
+      ? pk.slice(BUILDING_PK_PREFIX.length)
+      : pk;
   }
 
   private toPersistence(input: BuildingDetails): BuildingRecord {
-    const buildingId = input.getBuildingId() ?? Date.now().toString();
+    const buildingId = this.fromPk(
+      input.getBuildingId() ?? Date.now().toString(),
+    );
 
     return {
-      pk: buildingId,
-      sk: 'PROFILE',
+      pk: this.toPk(buildingId),
+      sk: BUILDING_PROFILE_SK,
       buildingId,
       buildingName: input.getBuildingName(),
       buildingNameLowercase: input.getBuildingNameLowercase(),
@@ -89,7 +103,7 @@ export class BuildingRepository {
 
   private toDomain(raw: BuildingRecord): BuildingDetails {
     return BuildingDetails.reconstitute({
-      buildingId: raw.buildingId ?? raw.pk,
+      buildingId: this.fromPk(raw.buildingId ?? raw.pk),
       buildingName: raw.buildingName,
       buildingNameLowercase: raw.buildingNameLowercase,
       operator: raw.operator,
@@ -142,7 +156,7 @@ export class BuildingRepository {
   }
 
   async save(input: BuildingDetails): Promise<BuildingDetails> {
-    await this.tables.ensureTable(this.tableName);
+    await this.tables.ensureTable();
 
     const buildingId = input.getBuildingId();
     const buildingItem = this.toPersistence(input);
@@ -150,10 +164,10 @@ export class BuildingRepository {
     if (buildingId) {
       const res = await this.db.send(
         new UpdateCommand({
-          TableName: this.tableName,
+          TableName: tableName,
           Key: {
-            pk: buildingId,
-            sk: 'PROFILE',
+            pk: this.toPk(buildingId),
+            sk: BUILDING_PROFILE_SK,
           },
           UpdateExpression:
             'SET #buildingId = :buildingId, #buildingName = :buildingName, #buildingNameLowercase = :buildingNameLowercase, #operator = :operator, #operatorId = :operatorId, #leaseType = :leaseType, #address = :address, #addressLowercase = :addressLowercase, #location = :location, #lat = :lat, #long = :long, #amenities = :amenities, #availableFrom = :availableFrom, #numOfDesksFrom = :numOfDesksFrom, #numOfDesksTo = :numOfDesksTo, #sizeFrom = :sizeFrom, #sizeTo = :sizeTo, #numOfSpaces = :numOfSpaces, #transportation = :transportation, #brochureUrl = :brochureUrl, #websiteUrl = :websiteUrl, #overview = :overview, #source = :source, #externalId = :externalId, #status = :status, #calculatedPricePerFtFrom = :calculatedPricePerFtFrom, #calculatedPricePerFtTo = :calculatedPricePerFtTo, #calculatedPricePerDeskFrom = :calculatedPricePerDeskFrom, #calculatedPricePerDeskTo = :calculatedPricePerDeskTo, #calculatedPricePerMonthFrom = :calculatedPricePerMonthFrom, #calculatedPricePerMonthTo = :calculatedPricePerMonthTo, #searchString = :searchString, #amenitiesString = :amenitiesString, #numOfKitchens = :numOfKitchens, #numOfMeetingRooms = :numOfMeetingRooms, #numOfBreakoutSpaces = :numOfBreakoutSpaces, #floorplans = :floorplans, #preferredSpace = :preferredSpace, #thumbnailImageId = :thumbnailImageId, #generateReportMapStatus = :generateReportMapStatus, #generatedReportMapBucketName = :generatedReportMapBucketName, #generatedReportMapS3Key = :generatedReportMapS3Key, #generatedReportMapMimeType = :generatedReportMapMimeType, #createdBy = :createdBy, #updatedBy = :updatedBy, #created = :created, #updated = :updated, #buildingSpace = :buildingSpace, #buildingImage = :buildingImage',
@@ -272,7 +286,7 @@ export class BuildingRepository {
     } else {
       await this.db.send(
         new PutCommand({
-          TableName: this.tableName,
+          TableName: tableName,
           Item: buildingItem,
           ConditionExpression: 'attribute_not_exists(pk)',
         }),
@@ -282,14 +296,14 @@ export class BuildingRepository {
   }
 
   async findById(buildingId: string): Promise<BuildingDetails | null> {
-    await this.tables.ensureTable(this.tableName);
+    await this.tables.ensureTable();
 
     const fetchedBuilding = await this.db.send(
       new GetCommand({
-        TableName: this.tableName,
+        TableName: tableName,
         Key: {
-          pk: buildingId,
-          sk: 'PROFILE',
+          pk: this.toPk(buildingId),
+          sk: BUILDING_PROFILE_SK,
         },
       }),
     );
@@ -299,14 +313,19 @@ export class BuildingRepository {
   }
 
   async findAll(): Promise<BuildingDetails[]> {
-    await this.tables.ensureTable(this.tableName);
+    await this.tables.ensureTable();
 
     const fetchedBuildings = await this.db.send(
       new ScanCommand({
-        TableName: this.tableName,
-        FilterExpression: 'sk = :sk',
+        TableName: tableName,
+        FilterExpression: 'begins_with(#pk, :pkPrefix) AND #sk = :sk',
+        ExpressionAttributeNames: {
+          '#pk': 'pk',
+          '#sk': 'sk',
+        },
         ExpressionAttributeValues: {
-          ':sk': 'PROFILE',
+          ':pkPrefix': BUILDING_PK_PREFIX,
+          ':sk': BUILDING_PROFILE_SK,
         },
       }),
     );
@@ -317,14 +336,14 @@ export class BuildingRepository {
   }
 
   async deleteById(buildingId: string) {
-    await this.tables.ensureTable(this.tableName);
+    await this.tables.ensureTable();
 
     await this.db.send(
       new DeleteCommand({
-        TableName: this.tableName,
+        TableName: tableName,
         Key: {
-          pk: buildingId,
-          sk: 'PROFILE',
+          pk: this.toPk(buildingId),
+          sk: BUILDING_PROFILE_SK,
         },
       }),
     );

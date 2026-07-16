@@ -5,7 +5,7 @@ import {
   CreateInputUser,
   CreateOutputUser,
 } from './dto/create-user.dto';
-import { UserRepository } from './users.repository';
+import { USER_PROFILE_SK, UserRepository } from './users.repository';
 import { User } from './entities/user.entity';
 import { UpdateUserSchema, UpdateUserType } from './dto/update-user.dto';
 
@@ -16,7 +16,7 @@ export class UsersService {
   private toDto(input: User): CreateOutputUser {
     return UserSchema.parse({
       pk: input.getUserId(),
-      sk: 'PROFILE',
+      sk: USER_PROFILE_SK,
       email: input.getEmal(),
       firstName: input.getFirsName(),
       lastName: input.getLastName(),

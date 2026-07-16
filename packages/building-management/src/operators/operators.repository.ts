@@ -11,30 +11,44 @@ import { DYNAMO_DB } from 'src/dynamodb/dynamo.tokens';
 import { DynamoTableService } from 'src/dynamodb/dynamo-table.service';
 import { Operator } from './entities/operator.entity';
 import type { CreateOutputOperatorType } from './dto/create-operator.dto';
+import { tableName } from 'src/dynamodb/dynamo-table.service';
 
 type OperatorRecord = CreateOutputOperatorType & {
   pk: string;
   sk: string;
 };
 
+const OPERATOR_PK_PREFIX = 'OPERATOR#';
+const OPERATOR_PROFILE_SK = 'OPERATOR#PROFILE';
+
 @Injectable()
 export class OperatorRepository {
-  private readonly tableName: string;
-
   constructor(
     @Inject(DYNAMO_DB)
     private readonly db: DynamoDBDocumentClient,
     private readonly tables: DynamoTableService,
-  ) {
-    this.tableName = 'OPERATOR';
+  ) {}
+
+  private toPk(operatorId: string): string {
+    return operatorId.startsWith(OPERATOR_PK_PREFIX)
+      ? operatorId
+      : `${OPERATOR_PK_PREFIX}${operatorId}`;
+  }
+
+  private fromPk(pk: string): string {
+    return pk.startsWith(OPERATOR_PK_PREFIX)
+      ? pk.slice(OPERATOR_PK_PREFIX.length)
+      : pk;
   }
 
   private toPersistence(input: Operator): OperatorRecord {
-    const operatorId = input.getOperatorId() ?? Date.now().toString();
+    const operatorId = this.fromPk(
+      input.getOperatorId() ?? Date.now().toString(),
+    );
 
     return {
-      pk: operatorId,
-      sk: 'PROFILE',
+      pk: this.toPk(operatorId),
+      sk: OPERATOR_PROFILE_SK,
       operatorId,
       name: input.getName(),
       searchString: input.getSearchString(),
@@ -56,7 +70,7 @@ export class OperatorRepository {
 
   private toDomain(raw: OperatorRecord): Operator {
     return Operator.reconstitute({
-      operatorId: raw.operatorId ?? raw.pk,
+      operatorId: this.fromPk(raw.operatorId ?? raw.pk),
       name: raw.name,
       searchString: raw.searchString,
       leaseType: raw.leaseType,
@@ -76,7 +90,7 @@ export class OperatorRepository {
   }
 
   async save(input: Operator): Promise<Operator> {
-    await this.tables.ensureTable(this.tableName);
+    await this.tables.ensureTable();
 
     const operatorId = input.getOperatorId();
     const operatorItem = this.toPersistence(input);
@@ -84,10 +98,10 @@ export class OperatorRepository {
     if (operatorId) {
       const res = await this.db.send(
         new UpdateCommand({
-          TableName: this.tableName,
+          TableName: tableName,
           Key: {
-            pk: operatorId,
-            sk: 'PROFILE',
+            pk: this.toPk(operatorId),
+            sk: OPERATOR_PROFILE_SK,
           },
           UpdateExpression:
             'SET #operatorId = :operatorId, #name = :name, #searchString = :searchString, #leaseType = :leaseType, #source = :source, #logoBucket = :logoBucket, #logoS3Key = :logoS3Key, #logoMimeType = :logoMimeType, #logoExtUrl = :logoExtUrl, #version = :version, #fundingRound = :fundingRound, #sectorType = :sectorType, #growthProfile = :growthProfile, #createdBy = :createdBy, #updatedBy = :updatedBy, #managedBuildings = :managedBuildings',
@@ -135,7 +149,7 @@ export class OperatorRepository {
     } else {
       await this.db.send(
         new PutCommand({
-          TableName: this.tableName,
+          TableName: tableName,
           Item: operatorItem,
           ConditionExpression: 'attribute_not_exists(pk)',
         }),
@@ -145,14 +159,14 @@ export class OperatorRepository {
   }
 
   async findById(operatorId: string): Promise<Operator | null> {
-    await this.tables.ensureTable(this.tableName);
+    await this.tables.ensureTable();
 
     const fetchedOperator = await this.db.send(
       new GetCommand({
-        TableName: this.tableName,
+        TableName: tableName,
         Key: {
-          pk: operatorId,
-          sk: 'PROFILE',
+          pk: this.toPk(operatorId),
+          sk: OPERATOR_PROFILE_SK,
         },
       }),
     );
@@ -162,14 +176,19 @@ export class OperatorRepository {
   }
 
   async findAll(): Promise<Operator[]> {
-    await this.tables.ensureTable(this.tableName);
+    await this.tables.ensureTable();
 
     const fetchedOperators = await this.db.send(
       new ScanCommand({
-        TableName: this.tableName,
-        FilterExpression: 'sk = :sk',
+        TableName: tableName,
+        FilterExpression: 'begins_with(#pk, :pkPrefix) AND #sk = :sk',
+        ExpressionAttributeNames: {
+          '#pk': 'pk',
+          '#sk': 'sk',
+        },
         ExpressionAttributeValues: {
-          ':sk': 'PROFILE',
+          ':pkPrefix': OPERATOR_PK_PREFIX,
+          ':sk': OPERATOR_PROFILE_SK,
         },
       }),
     );
@@ -180,14 +199,14 @@ export class OperatorRepository {
   }
 
   async deleteById(operatorId: string) {
-    await this.tables.ensureTable(this.tableName);
+    await this.tables.ensureTable();
 
     await this.db.send(
       new DeleteCommand({
-        TableName: this.tableName,
+        TableName: tableName,
         Key: {
-          pk: operatorId,
-          sk: 'PROFILE',
+          pk: this.toPk(operatorId),
+          sk: OPERATOR_PROFILE_SK,
         },
       }),
     );

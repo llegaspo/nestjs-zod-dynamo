@@ -7,22 +7,28 @@ import {
 } from '@aws-sdk/client-dynamodb';
 import { DYNAMO_DB_CLIENT } from './dynamo.tokens';
 
+export const tableName = 'Building_Managment';
+
 @Injectable()
 export class DynamoTableService {
+  private tableName: string;
   constructor(
     @Inject(DYNAMO_DB_CLIENT)
     private readonly db: DynamoDBClient,
-  ) {}
+  ) {
+    this.tableName = tableName;
+  }
 
-  async ensureTable(tableName: string): Promise<void> {
-    const tableExists = await this.tableExists(tableName);
+  async ensureTable(): Promise<void> {
+    const tableExists = await this.tableExists(this.tableName);
     if (tableExists) {
       return;
     }
+    console.log(this.tableName);
 
     await this.db.send(
       new CreateTableCommand({
-        TableName: tableName,
+        TableName: this.tableName,
         BillingMode: 'PAY_PER_REQUEST',
         AttributeDefinitions: [
           {
@@ -55,7 +61,7 @@ export class DynamoTableService {
         maxWaitTime: 10,
       },
       {
-        TableName: tableName,
+        TableName: this.tableName,
       },
     );
   }

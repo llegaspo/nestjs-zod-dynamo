@@ -11,23 +11,31 @@ import { DYNAMO_DB } from 'src/dynamodb/dynamo.tokens';
 import { DynamoTableService } from 'src/dynamodb/dynamo-table.service';
 import { User } from './entities/user.entity';
 import { CreateOutputUser } from './dto/create-user.dto';
+import { tableName } from 'src/dynamodb/dynamo-table.service';
+
+export const USER_PK_PREFIX = 'USER#';
+export const USER_PROFILE_SK = 'USER#PROFILE';
 
 @Injectable()
 export class UserRepository {
-  private readonly tableName: string;
-
   constructor(
     @Inject(DYNAMO_DB)
     private readonly db: DynamoDBDocumentClient,
     private readonly tables: DynamoTableService,
-  ) {
-    this.tableName = 'USER';
+  ) {}
+
+  private toPk(userId: string): string {
+    return userId.startsWith(USER_PK_PREFIX)
+      ? userId
+      : `${USER_PK_PREFIX}${userId}`;
   }
 
   private toPersistence(input: User): CreateOutputUser {
+    const userId = input.getUserId() ?? Date.now().toString();
+
     return {
-      pk: input.getUserId() ?? Date.now().toString(),
-      sk: 'PROFILE',
+      pk: this.toPk(userId),
+      sk: USER_PROFILE_SK,
       userRole: input.getUserRole(),
       email: input.getEmal(),
       firstName: input.getFirsName(),
@@ -48,7 +56,7 @@ export class UserRepository {
   }
 
   async save(input: User): Promise<User> {
-    await this.tables.ensureTable(this.tableName);
+    await this.tables.ensureTable();
 
     const userId = input.getUserId();
     const userItem = this.toPersistence(input);
@@ -56,10 +64,10 @@ export class UserRepository {
     if (userId) {
       const res = await this.db.send(
         new UpdateCommand({
-          TableName: this.tableName,
+          TableName: tableName,
           Key: {
-            pk: userId,
-            sk: 'PROFILE',
+            pk: this.toPk(userId),
+            sk: USER_PROFILE_SK,
           },
           UpdateExpression:
             'SET userRole = :userRole, email = :email, firstName = :firstName, lastName = :lastName, #data = :data',
@@ -81,7 +89,7 @@ export class UserRepository {
     } else {
       await this.db.send(
         new PutCommand({
-          TableName: this.tableName,
+          TableName: tableName,
           Item: userItem,
           ConditionExpression: 'attribute_not_exists(pk)',
         }),
@@ -91,14 +99,14 @@ export class UserRepository {
   }
 
   async findById(userId: string): Promise<User | null> {
-    await this.tables.ensureTable(this.tableName);
+    await this.tables.ensureTable();
 
     const fetchedUser = await this.db.send(
       new GetCommand({
-        TableName: this.tableName,
+        TableName: tableName,
         Key: {
-          pk: userId,
-          sk: 'PROFILE',
+          pk: this.toPk(userId),
+          sk: USER_PROFILE_SK,
         },
       }),
     );
@@ -106,14 +114,19 @@ export class UserRepository {
     return this.toDomain(fetchedUser.Item as CreateOutputUser);
   }
   async findAll(): Promise<User[]> {
-    await this.tables.ensureTable(this.tableName);
+    await this.tables.ensureTable();
 
     const fetchedUsers = await this.db.send(
       new ScanCommand({
-        TableName: this.tableName,
-        FilterExpression: 'sk = :sk',
+        TableName: tableName,
+        FilterExpression: 'begins_with(#pk, :pkPrefix) AND #sk = :sk',
+        ExpressionAttributeNames: {
+          '#pk': 'pk',
+          '#sk': 'sk',
+        },
         ExpressionAttributeValues: {
-          ':sk': 'PROFILE',
+          ':pkPrefix': USER_PK_PREFIX,
+          ':sk': USER_PROFILE_SK,
         },
       }),
     );
@@ -124,14 +137,14 @@ export class UserRepository {
   }
 
   async deleteById(userId: string) {
-    await this.tables.ensureTable(this.tableName);
+    await this.tables.ensureTable();
 
     await this.db.send(
       new DeleteCommand({
-        TableName: this.tableName,
+        TableName: tableName,
         Key: {
-          pk: userId,
-          sk: 'PROFILE',
+          pk: this.toPk(userId),
+          sk: USER_PROFILE_SK,
         },
       }),
     );
